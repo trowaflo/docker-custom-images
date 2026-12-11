@@ -6,7 +6,7 @@ permissions: {}
 
 jobs:
   security:
-    uses: trowaflo/github-actions/.github/workflows/security.yml@c62d1b93d63953495704ff3c980b0ec8414e54f9 # v4.0.1
+    uses: trowaflo/github-actions/.github/workflows/security.yml@ed80cc470aefabeeff938f1fe7336aa4ea96f1a6 # v5.2.0
     permissions:
       contents: read
       pull-requests: write
