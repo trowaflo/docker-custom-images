@@ -25,4 +25,7 @@ ENV PI_OFFLINE=1
 USER node
 WORKDIR /home/node
 
+# The build fails, and publishes nothing, if a tool does not start as this user.
+RUN pi --version && gitleaks version && git --version && psql --version && python3 --version
+
 CMD ["pi", "--version"]
