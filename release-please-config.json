@@ -6,6 +6,9 @@
   "packages": {
     "docker/alpineEnvsubst": {
       "package-name": "alpineEnvsubst"
+    },
+    "docker/piAgent": {
+      "package-name": "piAgent"
     }
   }
 }

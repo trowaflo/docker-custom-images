@@ -26,6 +26,15 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # A release tag, `<target>-v<version>`, publishes its own image only.
+      - name: Pick the images
+        id: images
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/*-v*) echo "targets=${GITHUB_REF_NAME%-v*}" ;;
+            *) echo "targets=default" ;;
+          esac >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
@@ -36,6 +45,7 @@ jobs:
           source: .
           files: |
             ./docker/docker-bake.hcl
+          targets: ${{ steps.images.outputs.targets }}
           push: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
 
       # - name: Build the hello-docker Docker image
