@@ -33,13 +33,19 @@ function "sanitize_tag" {
 }
 
 group "default" {
-  targets = ["alpineEnvsubst", "piAgent"]
+  targets = ["alpineEnvsubst", "forgeCi", "piAgent"]
 }
 
 target "alpineEnvsubst" {
   context = "./docker/alpineEnvsubst"
   dockerfile = "Dockerfile"
   tags = ["ghcr.io/${sanitize_tag(GITHUB_ACTOR)}/docker-custom-images/alpine-envsubst:${sanitize_tag(GITHUB_REF_NAME)}"]
+}
+
+target "forgeCi" {
+  context = "./docker/forgeCi"
+  dockerfile = "Dockerfile"
+  tags = ["ghcr.io/${sanitize_tag(GITHUB_ACTOR)}/docker-custom-images/forge-ci:${sanitize_tag(GITHUB_REF_NAME)}"]
 }
 
 target "piAgent" {

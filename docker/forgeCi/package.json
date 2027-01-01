@@ -1,0 +1,7 @@
+{
+  "name": "forge-ci",
+  "private": true,
+  "dependencies": {
+    "markdownlint-cli2": "0.25.0"
+  }
+}
