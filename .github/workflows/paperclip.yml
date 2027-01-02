@@ -24,6 +24,7 @@ jobs:
           POSTGRES_DB: paperclip
         ports: ["5432:5432"]
         options: >-
+          --user 65534:65534
           --health-cmd "pg_isready -U paperclip" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,17 +34,22 @@ jobs:
       - name: Build
         run: docker build -t paperclip:check docker/paperclip
 
-      - name: Test the plugin as the final user
+      - name: Test the plugin as the user of the image, then of the cluster
         run: |
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-            -v "$PWD/docker/paperclip/plugin.test.mjs:/tmp/plugin.test.mjs:ro" \
-            --entrypoint node paperclip:check --test /tmp/plugin.test.mjs
+          for user in 1000:1000 65534:65534; do
+            docker run --rm --user "$user" --network none --cap-drop ALL --security-opt no-new-privileges \
+              -v "$PWD/docker/paperclip/plugin.test.mjs:/tmp/plugin.test.mjs:ro" \
+              --entrypoint node paperclip:check --test /tmp/plugin.test.mjs
+          done
 
-      # The volume is new and belongs to root, writable by the group 1000 only: what fsGroup gives.
+      # As in the cluster: the NFS export gives every file to 65534, and only the volume and /tmp
+      # can be written.
       - name: Start the server on a new volume, without any extra right
         run: |
+          sudo install -d -o 65534 -g 65534 -m 770 "$RUNNER_TEMP/paperclip"
           docker run -d --name paperclip --network host --cap-drop ALL --security-opt no-new-privileges \
-            --tmpfs /paperclip:uid=0,gid=1000,mode=2770 \
+            --user 65534:65534 --read-only --tmpfs /tmp \
+            -v "$RUNNER_TEMP/paperclip:/paperclip" \
             -e DATABASE_URL=postgres://paperclip:paperclip@127.0.0.1:5432/paperclip \
             -e BETTER_AUTH_SECRET="$(openssl rand -hex 32)" \
             -e PAPERCLIP_DEPLOYMENT_MODE=authenticated \
@@ -61,7 +67,6 @@ jobs:
 
       - name: Check that the server loaded the plugin
         run: |
-          [ "$(docker exec paperclip id -u)" = 1000 ]
           for _ in $(seq 24); do
             state=$(docker exec "$POSTGRES" psql -U paperclip -XqtA \
               -c "SELECT status, version, last_error FROM plugins WHERE plugin_key = 'paperclip.kubernetes-sandbox-provider'")
@@ -72,6 +77,15 @@ jobs:
           exit 1
         env:
           POSTGRES: ${{ job.services.postgres.id }}
+
+      - name: Start the server again on the same volume
+        run: |
+          docker restart paperclip
+          for _ in $(seq 24); do
+            if curl -fsS http://127.0.0.1:3100/api/health && curl -fsS http://127.0.0.1:3100/api/liveness; then exit 0; fi
+            sleep 5
+          done
+          exit 1
 
       - name: Show the logs
         if: failure()
