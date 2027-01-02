@@ -10,6 +10,9 @@
     "docker/forgeCi": {
       "package-name": "forgeCi"
     },
+    "docker/paperclip": {
+      "package-name": "paperclip"
+    },
     "docker/piAgent": {
       "package-name": "piAgent"
     }
