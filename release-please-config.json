@@ -7,6 +7,9 @@
     "docker/alpineEnvsubst": {
       "package-name": "alpineEnvsubst"
     },
+    "docker/forgeCi": {
+      "package-name": "forgeCi"
+    },
     "docker/piAgent": {
       "package-name": "piAgent"
     }
