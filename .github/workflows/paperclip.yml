@@ -22,6 +22,8 @@ jobs:
           POSTGRES_USER: paperclip
           POSTGRES_PASSWORD: paperclip
           POSTGRES_DB: paperclip
+          # A directory PostgreSQL creates, and so owns, as in the cluster.
+          PGDATA: /var/lib/postgresql/data/pgdata
         ports: ["5432:5432"]
         options: >-
           --user 65534:65534
