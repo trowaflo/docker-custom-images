@@ -1,0 +1,78 @@
+name: paperclip
+
+# Builds the image and starts it, without publishing it.
+on:
+  pull_request:
+    paths:
+      - docker/paperclip/**
+      - .github/workflows/paperclip.yml
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17.11-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+        env:
+          POSTGRES_USER: paperclip
+          POSTGRES_PASSWORD: paperclip
+          POSTGRES_DB: paperclip
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U paperclip" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -t paperclip:check docker/paperclip
+
+      - name: Test the plugin as the final user
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/docker/paperclip/plugin.test.mjs:/tmp/plugin.test.mjs:ro" \
+            --entrypoint node paperclip:check --test /tmp/plugin.test.mjs
+
+      # The volume is new and belongs to root, writable by the group 1000 only: what fsGroup gives.
+      - name: Start the server on a new volume, without any extra right
+        run: |
+          docker run -d --name paperclip --network host --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /paperclip:uid=0,gid=1000,mode=2770 \
+            -e DATABASE_URL=postgres://paperclip:paperclip@127.0.0.1:5432/paperclip \
+            -e BETTER_AUTH_SECRET="$(openssl rand -hex 32)" \
+            -e PAPERCLIP_DEPLOYMENT_MODE=authenticated \
+            -e PAPERCLIP_DEPLOYMENT_EXPOSURE=private \
+            -e PAPERCLIP_PUBLIC_URL=http://127.0.0.1:3100 \
+            -e PAPERCLIP_EXECUTION_MODE=kubernetes \
+            -e PAPERCLIP_K8S_IN_CLUSTER=true \
+            paperclip:check
+          for _ in $(seq 60); do
+            if curl -fsS http://127.0.0.1:3100/api/health; then exit 0; fi
+            docker inspect -f '{{.State.Running}}' paperclip | grep -q true || break
+            sleep 5
+          done
+          exit 1
+
+      - name: Check that the server loaded the plugin
+        run: |
+          [ "$(docker exec paperclip id -u)" = 1000 ]
+          for _ in $(seq 24); do
+            state=$(docker exec "$POSTGRES" psql -U paperclip -XqtA \
+              -c "SELECT status, version, last_error FROM plugins WHERE plugin_key = 'paperclip.kubernetes-sandbox-provider'")
+            echo "$state"
+            case "$state" in ready*) exit 0 ;; esac
+            sleep 5
+          done
+          exit 1
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+
+      - name: Show the logs
+        if: failure()
+        run: docker logs --tail 200 paperclip
