@@ -11,20 +11,39 @@ permissions: {}
 
 jobs:
   check:
+    name: check (${{ matrix.contract }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The image alone: its own USER, on a volume of root that only the group 1000 can write,
+          # which is what fsGroup gives.
+          - contract: image
+            user: ""
+            volume: -o root -g 1000 -m 2770
+          # The cluster: its NFS export gives every file to 65534.
+          - contract: cluster
+            user: --user 65534:65534
+            volume: -o 65534 -g 65534 -m 770
+    env:
+      HEALTH: http://127.0.0.1:3100/api/health
     services:
+      # As in the cluster for the user, the data directory and the roles. Its root stays writable
+      # here: a service container takes no read-only root with the mounts it would need.
       postgres:
         image: postgres:17.11-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
         env:
-          POSTGRES_USER: paperclip
-          POSTGRES_PASSWORD: paperclip
-          POSTGRES_DB: paperclip
+          POSTGRES_PASSWORD: superuser
+          # A directory PostgreSQL creates, and so owns.
+          PGDATA: /var/lib/postgresql/data/pgdata
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U paperclip" --health-interval 2s --health-timeout 5s --health-retries 30
+          --user 65534:65534
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,17 +52,31 @@ jobs:
       - name: Build
         run: docker build -t paperclip:check docker/paperclip
 
-      - name: Test the plugin as the final user
+      - name: Check the user of the image
+        run: '[ "$(docker image inspect -f "{{.Config.User}}" paperclip:check)" = 1000:1000 ]'
+
+      - name: Test the plugin
         run: |
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+          docker run --rm ${{ matrix.user }} --network none --cap-drop ALL --security-opt no-new-privileges \
             -v "$PWD/docker/paperclip/plugin.test.mjs:/tmp/plugin.test.mjs:ro" \
             --entrypoint node paperclip:check --test /tmp/plugin.test.mjs
 
-      # The volume is new and belongs to root, writable by the group 1000 only: what fsGroup gives.
+      # The migrations must pass without the rights of a superuser.
+      - name: Create the role of the application and its database
+        run: |
+          docker exec -i "$POSTGRES" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE paperclip LOGIN PASSWORD 'paperclip';
+          CREATE DATABASE paperclip OWNER paperclip;
+          SQL
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+
       - name: Start the server on a new volume, without any extra right
         run: |
+          sudo install -d ${{ matrix.volume }} "$RUNNER_TEMP/paperclip"
           docker run -d --name paperclip --network host --cap-drop ALL --security-opt no-new-privileges \
-            --tmpfs /paperclip:uid=0,gid=1000,mode=2770 \
+            ${{ matrix.user }} --read-only --tmpfs /tmp \
+            -v "$RUNNER_TEMP/paperclip:/paperclip" \
             -e DATABASE_URL=postgres://paperclip:paperclip@127.0.0.1:5432/paperclip \
             -e BETTER_AUTH_SECRET="$(openssl rand -hex 32)" \
             -e PAPERCLIP_DEPLOYMENT_MODE=authenticated \
@@ -53,7 +86,8 @@ jobs:
             -e PAPERCLIP_K8S_IN_CLUSTER=true \
             paperclip:check
           for _ in $(seq 60); do
-            if curl -fsS http://127.0.0.1:3100/api/health; then exit 0; fi
+            # The server answers before it is ready, with another status.
+            if curl -fsS "$HEALTH" | jq -e '.status == "ok"'; then exit 0; fi
             docker inspect -f '{{.State.Running}}' paperclip | grep -q true || break
             sleep 5
           done
@@ -61,7 +95,6 @@ jobs:
 
       - name: Check that the server loaded the plugin
         run: |
-          [ "$(docker exec paperclip id -u)" = 1000 ]
           for _ in $(seq 24); do
             state=$(docker exec "$POSTGRES" psql -U paperclip -XqtA \
               -c "SELECT status, version, last_error FROM plugins WHERE plugin_key = 'paperclip.kubernetes-sandbox-provider'")
@@ -72,6 +105,15 @@ jobs:
           exit 1
         env:
           POSTGRES: ${{ job.services.postgres.id }}
+
+      - name: Start the server again on the same volume
+        run: |
+          docker restart paperclip
+          for _ in $(seq 24); do
+            if curl -fsS "$HEALTH" | jq -e '.status == "ok"'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
 
       - name: Show the logs
         if: failure()

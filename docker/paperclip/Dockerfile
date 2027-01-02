@@ -20,6 +20,7 @@ COPY patch-plugin.mjs /opt/paperclip-plugin/
 RUN node /opt/paperclip-plugin/patch-plugin.mjs "$PAPERCLIP_KUBERNETES_PLUGIN_PATH"
 
 # Never root, and by number: Kubernetes checks runAsNonRoot on a number only. The official
-# entrypoint then changes no owner and ignores USER_UID and USER_GID. The volume mounted on
-# /paperclip must be writable by 1000:1000, by its owner or by fsGroup: 1000.
+# entrypoint then changes no owner and ignores USER_UID and USER_GID. The pod may set another
+# user: the server wants the files it writes on /paperclip to belong to the user it runs as, and an
+# NFS export may give them all to one account.
 USER 1000:1000
