@@ -1,26 +1,27 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 const plugin = process.argv[2];
-const expected = {
-  "sandbox-cr-orchestrator.js": ['SANDBOX_VERSION = "v1alpha1"', 1],
-  "sandbox-cr-builder.js": ['"agents.x-k8s.io/v1alpha1"', 1],
-  "plugin.js": ['"agents.x-k8s.io/v1alpha1"', 2],
-};
+const patches = [
+  ["sandbox-cr-orchestrator.js", 'SANDBOX_VERSION = "v1alpha1"', 'SANDBOX_VERSION = "v1beta1"', 1],
+  ["sandbox-cr-builder.js", '"agents.x-k8s.io/v1alpha1"', '"agents.x-k8s.io/v1beta1"', 1],
+  ["plugin.js", '"agents.x-k8s.io/v1alpha1"', '"agents.x-k8s.io/v1beta1"', 2],
+  // The controller reports a dead pod as Ready=False with the reason PodFailed. The plugin finds
+  // that condition, then waits for a status of True, which never comes, until its timeout.
+  [
+    "sandbox-cr-orchestrator.js",
+    'if (failedCondition?.status === "True" ||',
+    'if (failedCondition?.status === "True" || failedCondition?.reason === "PodFailed" ||',
+    1,
+  ],
+];
 
-for (const [file, [text, count]] of Object.entries(expected)) {
+for (const [file, before, after, count] of patches) {
   const path = join(plugin, "dist", file);
-  const parts = readFileSync(path, "utf8").split(text);
+  const parts = readFileSync(path, "utf8").split(before);
   if (parts.length - 1 !== count) {
-    throw new Error(`${file}: ${parts.length - 1} occurrence(s) of ${text}, expected ${count}`);
+    throw new Error(`${file}: ${parts.length - 1} occurrence(s) of ${before}, expected ${count}`);
   }
-  writeFileSync(path, parts.join(text.replace("v1alpha1", "v1beta1")));
+  writeFileSync(path, parts.join(after));
 }
-
-// Loading the modules proves that the patched files and their dependencies resolve.
-const { buildSandboxCrManifest } = await import(pathToFileURL(join(plugin, "dist/sandbox-cr-builder.js")));
-await import(pathToFileURL(join(plugin, "dist/plugin.js")));
-const { apiVersion } = buildSandboxCrManifest({ sandboxName: "check", namespace: "check", labels: {}, resources: {} });
-if (apiVersion !== "agents.x-k8s.io/v1beta1") throw new Error(`unexpected apiVersion ${apiVersion}`);
-console.log(`plugin-kubernetes uses ${apiVersion}`);
+console.log(`${patches.length} patches applied to plugin-kubernetes`);

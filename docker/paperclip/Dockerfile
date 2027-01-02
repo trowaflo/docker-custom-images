@@ -13,10 +13,13 @@ RUN npm ci --prefix /opt/paperclip-plugin --omit=dev --ignore-scripts --no-audit
 
 ENV PAPERCLIP_KUBERNETES_PLUGIN_PATH=/opt/paperclip-plugin/node_modules/@paperclipai/plugin-kubernetes
 
-# The plugin asks for agents.x-k8s.io/v1alpha1, which agent-sandbox dropped in v1.0.0. The fields it
-# uses are the same in v1beta1. The build stops if the plugin changes, so the patch is read again.
+# The plugin asks for agents.x-k8s.io/v1alpha1, which agent-sandbox dropped in v1.0.0, and misses a
+# failed pod. The fields it uses are the same in v1beta1. The build stops if the plugin changes, so
+# the patch is read again.
 COPY patch-plugin.mjs /opt/paperclip-plugin/
 RUN node /opt/paperclip-plugin/patch-plugin.mjs "$PAPERCLIP_KUBERNETES_PLUGIN_PATH"
 
-# The entrypoint of the official image starts the server as is when it is not root.
-USER node
+# Never root, and by number: Kubernetes checks runAsNonRoot on a number only. The official
+# entrypoint then changes no owner and ignores USER_UID and USER_GID. The volume mounted on
+# /paperclip must be writable by 1000:1000, by its owner or by fsGroup: 1000.
+USER 1000:1000
